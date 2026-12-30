@@ -15,7 +15,7 @@ trap 'q "select pg_wal_replay_resume()" >/dev/null; echo "replay: $(state)"' EXI
 
 q "select pg_wal_replay_pause()" >/dev/null || exit 1
 for i in $(seq 30); do [ "$(state)" = paused ] && break; sleep 1; done
-[ "$(state)" = paused ] || { echo "реплика не встала на паузу: $(state)"; exit 1; }
+[ "$(state)" = paused ] || { echo "replica hasn't paused : $(state)"; exit 1; }
 echo "replay: paused, dump in porgress"
 
 # Run pg_dump and capture its exact exit code
@@ -40,5 +40,23 @@ if "$PYTHON_BIN" "$SCRIPT_PATH" --filename "$F.dump" --bucket "$S3_BUCKET" && \
     rm -f "$F.dump" "$F.log"
 else
     echo "S3 upload failed, keeping local backup at $F.dump"
+    exit 1
+fi
+
+# Delete old backups from S3, keeping the newest $BACKUP_KEEP
+if [ -z "$BACKUP_KEEP" ]; then
+    echo "BACKUP_KEEP is not set, skipping old backups cleanup"
+    exit 0
+fi
+
+# Backup name without the trailing date, e.g. /path/billing_by_
+PREFIX="${F%[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]}"
+if [ "$PREFIX" = "$F" ]; then
+    echo "F does not end with a YYYY-MM-DD date, skipping old backups cleanup"
+    exit 1
+fi
+
+if ! "$PYTHON_BIN" "$SCRIPT_PATH" --delete-old --bucket "$S3_BUCKET" --prefix "$PREFIX" --keep "$BACKUP_KEEP"; then
+    echo "Backup uploaded, but old backups cleanup failed"
     exit 1
 fi
